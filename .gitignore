@@ -1,0 +1,14 @@
+# Build output (patched wayland-protocols, wlroots, and the compositor).
+/build/
+
+# Local Python environment used for testing helpers.
+/.venv/
+
+# Upstream gamescope checkout; only used as the source tree for the vendored,
+# patched wlroots.  The patch we actually maintain is in patches/.
+/gamescope/
+
+# Editor / OS noise.
+*.o
+*.swp
+.DS_Store
