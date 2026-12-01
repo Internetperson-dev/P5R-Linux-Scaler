@@ -1,10 +1,10 @@
 # P5R-Linux-Scaler
-An AI written alternative to using Gamescope to upscample Persona 5 Royal.
+An AI written alternative to using Gamescope to upsampled Persona 5 Royal.
 
 Why? 
 
 
-Persona 5 Royal for some raeson looks better upsampled through Gamescope/the Linux compositor side. 
+Persona 5 Royal for some reason looks better upsampled through Gamescope/the Linux compositor side. 
 
 
 <img width="1920" height="1080" alt="Pasted image 20260906135725" src="https://github.com/user-attachments/assets/67bd0dde-cf4d-4b93-a782-e7f037bdf6e6" />
