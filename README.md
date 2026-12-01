@@ -21,62 +21,9 @@ Gamescope has its issues such as clunky use flag options, a black screen when lo
 * Alt+Tab is kept inside the game by default, which also avoids the focus-loss
   crash in the [P5R Enhanced](https://www.patreon.com/huutaiii/posts/p5r-enhanced-fsr-157194073)
   upscaler mod.
-Controlers should be plugged in before starting the game (To do, see if this isa P5R-Linux-Scaler issue and if so fix it)
+- Controlers should be plugged in before starting the game (To do, see if this is a P5R-Linux-Scaler issue and if so fix it)
+- This is Wayland only
 
-## How it works
-
-```
-game / Xwayland  ->  3840x2160 logical output
-                          |
-                          |  GL_LINEAR downscale (wlroots scene)
-                          v
-                 1920x1080 nested Wayland surface
-                          |
-                          v
-                     your Wayland session
-```
-
-The game is not aware that it is being scaled. Xwayland is started rootful
-with a 4K X screen (`-geometry 3840x2160`), so the game sees a genuine 4K
-display and renders its HUD/text exactly as it does under
-`gamescope -W 3840 -H 2160 -w 3840 -h 2160`.
-
-This reproduces Gamescope's default path rather than approximating it:
-
-* Gamescope's default `--filter` is `linear` (bilinear, no mipmaps).
-* wlroots' scene renderer supports `output->scale < 1` and samples surfaces
-  down into the output buffer with `GL_LINEAR`.
-* The compositor pins the nested output's logical size to 3840x2160 while the
-  real host window stays at the display's physical size. For a 1080p host that
-  means `scale = 0.5` and a 4K -> 1080p bilinear downscale.
-* No FSR, no sharpening, no extra passes. That is what makes the HUD look the
-  way it does under Gamescope.
-
-Verified on the development machine (GNOME 51 Wayland, NVIDIA RTX 3050,
-1920x1080):
-
-* nested fullscreen output: physical `1920x1080`, scale `0.5`,
-  logical `3840x2160`
-* rootful Xwayland: X screen `3840x2160`, RandR output `3840x2160`
-* OpenGL direct rendering through Xwayland (NVIDIA GL 4.6)
-* 3840x2160 X11 and Wayland/Vulkan clients render through the downscaler
-* 1px checker detail at 4K averages to flat grey at 1080p, i.e. the output is
-  bilinear-filtered rather than nearest-neighbour or 1:1 cropped
-* clean exit when the game exits (also when the host window is closed, or if
-  Xwayland dies unexpectedly)
-* the game's exit status is propagated as the compositor's exit status
-* Alt+Tab stays inside the nested window: the host sends
-  `zwp_keyboard_shortcuts_inhibitor_v1.active`, and injected Alt+Tab keypresses
-  arrive at the compositor instead of switching host windows
-* a PS4 controller is reported as XInput slot 0 inside the game's Proton
-  prefix when launched through the wrapper (checked with a small
-  `XInputGetState` client in that prefix)
-
-## Install
-
-You need a **Wayland session** (GNOME, KDE Plasma, Sway, ...), a compiler and
-the Wayland/EGL development headers. Xwayland is required for Proton games.
-Everything is built inside the checkout; nothing is installed system-wide.
 
 ### Dependencies
 
