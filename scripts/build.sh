@@ -1,13 +1,15 @@
 #!/bin/sh
 # Build/install the patched wlroots and the p5r-scaler compositor.
 #
-# The first run needs network access for meson and wayland-protocols.
-# Later runs are offline and only rebuild what changed.
+# Everything is built inside this checkout.  The first run downloads meson,
+# wayland-protocols and wlroots, so it needs network access.  Later runs are
+# offline and only rebuild what changed.
 set -eu
 
 root=$(cd "$(dirname -- "$0")/.." && pwd)
 prefix="$root/build/prefix"
-wlsrc="$root/gamescope/subprojects/wlroots"
+wlversion=0.20.2
+wlsrc="$root/build/src/wlroots-$wlversion"
 wpversion=1.47
 
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -20,9 +22,21 @@ if [ ! -x "$meson_bin" ]; then
 	"$root/.venv/bin/pip" install meson
 fi
 
+# Developers may already have the gamescope checkout with its wlroots
+# subproject.  Everyone else gets the matching release tarball, so a plain
+# clone builds without submodules.
+if [ -d "$root/gamescope/subprojects/wlroots" ]; then
+	wlsrc="$root/gamescope/subprojects/wlroots"
+elif [ ! -d "$wlsrc" ]; then
+	echo "==> Downloading wlroots $wlversion"
+	mkdir -p "$root/build/src"
+	curl -fL \
+		"https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/$wlversion/wlroots-$wlversion.tar.gz" |
+		tar xz -C "$root/build/src"
+fi
+
 if [ ! -d "$wlsrc" ]; then
 	echo "wlroots source not found at $wlsrc" >&2
-	echo "Expected the wlroots 0.20 source tree at that path." >&2
 	exit 1
 fi
 
