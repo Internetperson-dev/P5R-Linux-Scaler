@@ -11,4 +11,16 @@ set -eu
 self=$(readlink -f -- "$0")
 here=$(dirname -- "$self")
 
+# Steam works out which game a controller config belongs to from the focused
+# host window.  The game runs inside the nested compositor, so the host only
+# ever sees p5r-scaler's window; Steam Input can end up activating the Steam
+# client's own config (or nothing at all) instead of the game's.  Do not rely
+# on it: let Proton talk to the physical controller directly.  Wine maps
+# DualShock/DualSense hidraw devices to XInput, which is what P5R uses.
+# Set P5R_USE_STEAM_INPUT=1 to keep Steam Input in charge instead.
+if [ "${P5R_USE_STEAM_INPUT:-0}" != "1" ]; then
+	unset PROTON_DISABLE_HIDRAW
+	export PROTON_NO_STEAMINPUT=1
+fi
+
 exec "$here/build/app/p5r-scaler" "$@"

@@ -45,6 +45,12 @@ Verified on this machine (GNOME 51 Wayland, NVIDIA RTX 3050, 1920x1080):
 * clean exit when the game exits (also when the host window is closed, or if
   Xwayland dies unexpectedly)
 * the game's exit status is propagated as the compositor's exit status
+* Alt+Tab stays inside the nested window: the host sends
+  `zwp_keyboard_shortcuts_inhibitor_v1.active`, and injected Alt+Tab keypresses
+  arrive at the compositor instead of switching host windows
+* a PS4 controller is reported as XInput slot 0 inside the game's Proton
+  prefix when launched through the wrapper (checked with a small
+  `XInputGetState` client in that prefix)
 
 ## Build
 
@@ -105,6 +111,8 @@ Options:
 -w, --windowed          do not fullscreen the nested window
 -x, --xwayland          start a rootful 4K Xwayland (default)
 -X, --no-xwayland       do not start Xwayland (Wayland clients only)
+-g, --grab-alt-tab      keep Alt+Tab inside the game (default)
+-G, --no-grab-alt-tab   let the host compositor handle Alt+Tab
 -s, --startup CMD       run CMD through /bin/sh once the display is ready
 -h, --help              show help
 ```
@@ -142,25 +150,44 @@ capture is not the part doing the scaling.
 ## Input
 
 * Keyboard and mouse events are forwarded to Xwayland and the game.  Keyboard
-  layout and pointer acceleration come from the host session.  The compositor
-  reserves no shortcuts, so Alt+Escape, F-keys, mod hotkeys, etc. reach the
-  game unchanged (unless the host compositor itself grabs them).
-* Alt+Tab is handled by the host window manager (GNOME), not by this
-  compositor or the game.  That is also true when gamescope runs nested in a
-  GNOME session: the compositor window is one host client, so the host sees
-  Alt+Tab first.  When the host window loses keyboard focus, wlroots releases
-  every held key, so the game does not keep a stuck Alt/Ctrl; when focus
-  returns the game gets the keys again.  A mod that specifically expects to
-  receive the Alt+Tab keypress itself will not see it.
+  layout and pointer acceleration come from the host session.  Apart from the
+  Alt+Tab grab below, the compositor reserves no shortcuts, so Alt+Escape,
+  F-keys, mod hotkeys, etc. reach the game unchanged (unless the host
+  compositor itself grabs them).
+* Alt+Tab is grabbed so it cannot switch away from the game (enabled by
+  default).  The compositor uses the host's
+  `zwp_keyboard_shortcuts_inhibit_manager_v1` protocol: while the nested
+  window has keyboard focus, GNOME stops processing its own shortcuts and
+  forwards Alt+Tab to the compositor, which sends it to the game.  This avoids
+  the focus-loss bugs that Alt-tabbing out and back can cause in P5R.  Use
+  `-G`/`--no-grab-alt-tab` to restore the old behaviour where the host handles
+  Alt+Tab.  When the host window loses keyboard focus, wlroots releases every
+  held key, so the game does not keep a stuck Alt/Ctrl; when focus returns the
+  game gets the keys again.
 * Mouse motion, buttons and scroll are forwarded.  Host coordinates are mapped
   into the 3840x2160 logical screen (2x at 1080p), so clicks land where the
   game expects them.  Pointer lock/confinement and relative-pointer
   (`gamescope --force-grab-cursor`) are not implemented: the host cursor can
   reach the screen edges, which can affect mouse-look games.  P5R is
   controller-driven, so this does not matter for normal play.
-* Controller input does not pass through the compositor.  Proton/Wine and
-  Steam Input read evdev/hidraw devices directly, exactly as they do without
-  it, so controllers, rumble and Steam Input mappings are unchanged.
+* Controller input does not pass through the compositor: Proton reads the
+  evdev/hidraw device directly, exactly as it does without it.  Connect the
+  controller **before** launching P5R, because the game enumerates gamepads at
+  startup.
+* `run-p5r-scaler.sh` forces Proton's native controller path
+  (`PROTON_NO_STEAMINPUT=1`) and clears any `PROTON_DISABLE_HIDRAW` override.
+  Steam decides which per-game controller config is active from the focused
+  host window, but the game runs inside the nested compositor, so the host
+  only sees the p5r-scaler window.  Steam Input can therefore activate the
+  Steam client's config (or none) instead of the game's.  Native input does
+  not depend on that detection: Wine exposes DualShock/DualSense hidraw
+  devices as XInput, which P5R supports.  Set `P5R_USE_STEAM_INPUT=1` in the
+  environment to keep Steam Input in charge instead (useful for custom
+  mappings, but the config may not activate while the game is nested).
+* An old `PROTON_DISABLE_HIDRAW=1` launch option is not needed: this GE-Proton
+  build maps Sony hidraw devices to XInput by default
+  (`PROTON_SONY_AUTO_XINPUT=1`).  The wrapper clears it anyway, so a stale
+  launch option cannot disable the native controller path.
 
 ## Notes / limitations
 
