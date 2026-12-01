@@ -91,7 +91,7 @@ Everything is built inside the checkout; nothing is installed system-wide.
 Arch Linux / CachyOS:
 
 ```sh
-sudo pacman -S --needed base-devel git python ninja pkgconf \
+sudo pacman -S --needed base-devel git python ninja pkgconf curl \
     wayland wayland-protocols libdrm mesa libglvnd xorg-xwayland \
     libxkbcommon pixman
 ```
@@ -100,17 +100,18 @@ Debian / Ubuntu:
 
 ```sh
 sudo apt install build-essential git python3-venv ninja-build pkg-config \
-    libwayland-dev wayland-protocols libdrm-dev libegl-dev libgles-dev \
-    libgbm-dev libxkbcommon-dev libpixman-1-dev libx11-dev xwayland
+    curl patch libwayland-dev wayland-protocols libdrm-dev libegl-dev \
+    libgles-dev libgbm-dev libxkbcommon-dev libpixman-1-dev libx11-dev \
+    xwayland
 ```
 
 Fedora:
 
 ```sh
 sudo dnf install gcc git python3-virtualenv ninja-build pkgconf-pkg-config \
-    wayland-devel wayland-protocols-devel libdrm-devel mesa-libEGL-devel \
-    mesa-libGLES-devel mesa-libgbm-devel libxkbcommon-devel pixman-devel \
-    libX11-devel xorg-x11-server-Xwayland
+    curl patch wayland-devel wayland-protocols-devel libdrm-devel \
+    mesa-libEGL-devel mesa-libGLES-devel mesa-libgbm-devel \
+    libxkbcommon-devel pixman-devel libX11-devel xorg-x11-server-Xwayland
 ```
 
 ### Build
