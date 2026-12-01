@@ -87,7 +87,6 @@ struct p5r_server {
 	int cmd_argc;
 	struct wl_event_source *xwayland_source;
 	pid_t xwayland_pid;
-	struct wl_event_source *startup_source;
 	pid_t startup_pid;
 	int exit_status;
 };
@@ -959,39 +958,6 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
 
-static int handle_startup_exit(int fd, uint32_t mask, void *data) {
-	struct p5r_server *server = data;
-	char buf[64];
-	ssize_t n = read(fd, buf, sizeof(buf));
-	if (n > 0) {
-		return 0;
-	}
-	if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
-		return 0;
-	}
-
-	wl_event_source_remove(server->startup_source);
-	server->startup_source = NULL;
-	close(fd);
-
-	if (server->startup_pid > 0) {
-		int status = 0;
-		pid_t ret = waitpid(server->startup_pid, &status, WNOHANG);
-		if (ret == server->startup_pid) {
-			if (WIFEXITED(status)) {
-				server->exit_status = WEXITSTATUS(status);
-			} else if (WIFSIGNALED(status)) {
-				server->exit_status = 128 + WTERMSIG(status);
-			}
-		}
-		server->startup_pid = -1;
-	}
-
-	wlr_log(WLR_INFO, "startup command exited, shutting down");
-	wl_display_terminate(server->wl_display);
-	return 0;
-}
-
 static bool is_env_assignment(const char *s) {
 	const char *eq = strchr(s, '=');
 	if (eq == NULL || eq == s) {
@@ -1013,16 +979,8 @@ static void run_startup_command(struct p5r_server *server) {
 		return;
 	}
 
-	int fds[2];
-	if (pipe(fds) != 0) {
-		wlr_log_errno(WLR_ERROR, "failed to create startup pipe");
-		wl_display_terminate(server->wl_display);
-		return;
-	}
-
 	pid_t pid = fork();
 	if (pid == 0) {
-		close(fds[0]);
 		setpgid(0, 0);
 		if (server->cmd_argc > 0) {
 			int i = 0;
@@ -1045,21 +1003,13 @@ static void run_startup_command(struct p5r_server *server) {
 	}
 	if (pid < 0) {
 		wlr_log_errno(WLR_ERROR, "failed to fork startup command");
-		close(fds[0]);
-		close(fds[1]);
 		wl_display_terminate(server->wl_display);
 		return;
 	}
 
 	setpgid(pid, pid);
 	server->startup_pid = pid;
-	close(fds[1]);
-	server->startup_source = wl_event_loop_add_fd(
-		wl_display_get_event_loop(server->wl_display),
-		fds[0], WL_EVENT_READABLE, handle_startup_exit, server);
-	if (server->startup_source == NULL) {
-		close(fds[0]);
-	}
+	wlr_log(WLR_INFO, "started startup command as pid %d", (int)pid);
 }
 
 static int handle_xwayland_ready(int fd, uint32_t mask, void *data) {
@@ -1162,20 +1112,51 @@ static int handle_terminate_signal(int sig, void *data) {
  * configurations) there is nothing useful left to display, so shut down
  * instead of leaving an empty compositor running.
  */
+static void set_exit_status(struct p5r_server *server, int status) {
+	if (WIFEXITED(status)) {
+		server->exit_status = WEXITSTATUS(status);
+	} else if (WIFSIGNALED(status)) {
+		server->exit_status = 128 + WTERMSIG(status);
+	}
+}
+
+/*
+ * Reap any child that exited.  The startup command and Xwayland are the only
+ * children we track; anything else (e.g. helpers spawned by the startup
+ * command) is simply reaped.
+ *
+ * The startup command must be tracked with waitpid(), not with an inherited
+ * pipe: Steam's steam-launch-wrapper marks every inherited fd close-on-exec
+ * before exec'ing, which would make a pipe report EOF long before the game
+ * actually exits.
+ */
 static int handle_child_exit(int sig, void *data) {
 	struct p5r_server *server = data;
 
-	if (server->xwayland_pid <= 0) {
-		return 0;
-	}
+	for (;;) {
+		int status = 0;
+		pid_t pid = waitpid(-1, &status, WNOHANG);
+		if (pid == 0) {
+			break;
+		}
+		if (pid < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			break;
+		}
 
-	int status = 0;
-	pid_t ret = waitpid(server->xwayland_pid, &status, WNOHANG);
-	if (ret == server->xwayland_pid || (ret < 0 && errno == ECHILD)) {
-		server->xwayland_pid = -1;
-		server->exit_status = 1;
-		wlr_log(WLR_INFO, "Xwayland exited, shutting down");
-		wl_display_terminate(server->wl_display);
+		if (pid == server->xwayland_pid) {
+			server->xwayland_pid = -1;
+			server->exit_status = 1;
+			wlr_log(WLR_INFO, "Xwayland exited, shutting down");
+			wl_display_terminate(server->wl_display);
+		} else if (pid == server->startup_pid) {
+			server->startup_pid = -1;
+			set_exit_status(server, status);
+			wlr_log(WLR_INFO, "startup command exited, shutting down");
+			wl_display_terminate(server->wl_display);
+		}
 	}
 	return 0;
 }
@@ -1202,8 +1183,10 @@ static void shutdown_startup(struct p5r_server *server) {
 	server->startup_pid = -1;
 
 	kill(-pid, SIGTERM);
+	kill(pid, SIGTERM);
 	if (!reap_with_timeout(pid, 1000)) {
 		kill(-pid, SIGKILL);
+		kill(pid, SIGKILL);
 		reap_with_timeout(pid, 1000);
 	}
 }
