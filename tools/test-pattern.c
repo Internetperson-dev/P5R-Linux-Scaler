@@ -13,9 +13,11 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 static unsigned long rgb(int r, int g, int b) {
 	return (unsigned long)r << 16 | (unsigned long)g << 8 | (unsigned long)b;
@@ -78,7 +80,27 @@ int main(int argc, char *argv[]) {
 		}
 	}
 
+	/* P5R_TEST_ANIMATE keeps repainting so the compositor must regenerate
+	 * every frame's damage.  Useful when checking screencopy/damage paths. */
+	bool animate = getenv("P5R_TEST_ANIMATE") != NULL;
+
 	for (;;) {
+		if (animate) {
+			while (XPending(dpy) > 0) {
+				XEvent ev;
+				XNextEvent(dpy, &ev);
+				if (ev.type == KeyPress) {
+					goto done;
+				}
+			}
+			XPutImage(dpy, win, DefaultGC(dpy, screen), img,
+				0, 0, 0, 0, width, height);
+			XFlush(dpy);
+			struct timespec delay = { .tv_nsec = 50000000 };
+			nanosleep(&delay, NULL);
+			continue;
+		}
+
 		XEvent ev;
 		XNextEvent(dpy, &ev);
 		if (ev.type == Expose) {
@@ -89,6 +111,7 @@ int main(int argc, char *argv[]) {
 		}
 	}
 
+done:
 	img->data = NULL;
 	XDestroyImage(img);
 	XCloseDisplay(dpy);

@@ -27,6 +27,7 @@
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -559,6 +560,14 @@ static void output_frame(struct wl_listener *listener, void *data) {
 
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
 		scene, output->wlr_output);
+
+	/* Screencopy reads the frame that is committed in response to its
+	 * request.  With damage tracking, that forced frame can reuse a buffer
+	 * whose untouched regions hold an older frame.  A full damage pass keeps
+	 * captured frames self-consistent (and is cheap for a fullscreen game). */
+	if (getenv("P5R_SCALER_FULL_DAMAGE") != NULL) {
+		wlr_damage_ring_add_whole(&scene_output->damage_ring);
+	}
 
 	/* Render the scene if needed and commit the output */
 	wlr_scene_output_commit(scene_output, NULL);
@@ -1359,6 +1368,7 @@ int main(int argc, char *argv[]) {
 	wlr_compositor_create(server.wl_display, 5, server.renderer);
 	wlr_subcompositor_create(server.wl_display);
 	wlr_viewporter_create(server.wl_display);
+	wlr_screencopy_manager_v1_create(server.wl_display);
 	wlr_data_device_manager_create(server.wl_display);
 
 	/* Creates an output layout, which a wlroots utility for working with an

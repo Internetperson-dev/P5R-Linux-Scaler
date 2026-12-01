@@ -1,0 +1,19 @@
+diff --git a/types/wlr_screencopy_v1.c b/types/wlr_screencopy_v1.c
+index 9916a60..0b2063f 100644
+--- a/types/wlr_screencopy_v1.c
++++ b/types/wlr_screencopy_v1.c
+@@ -543,6 +543,14 @@ static void capture_output(struct wl_client *wl_client,
+ 	frame->shm_format = wlr_texture_preferred_read_format(texture);
+ 	wlr_texture_destroy(texture);
+ 
++	/* 24-bit readback (GL_RGB) is broken on some GLES drivers: the result
++	 * comes back with rows in a mixed orientation.  A 32-bit format lets the
++	 * driver do a straight BGRA/RGBA copy instead, which is correct. */
++	if (frame->shm_format == DRM_FORMAT_BGR888 ||
++			frame->shm_format == DRM_FORMAT_RGB888) {
++		frame->shm_format = DRM_FORMAT_XRGB8888;
++	}
++
+ 	if (frame->shm_format == DRM_FORMAT_INVALID) {
+ 		wlr_log(WLR_ERROR,
+ 			"Failed to capture output: no read format supported by renderer");

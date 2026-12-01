@@ -57,10 +57,14 @@ wayland-protocols 1.47, and the compositor into `build/prefix` and
 `build/app`.  It needs `gcc`, `ninja`, `pkg-config`, `wayland-scanner`,
 Xwayland, EGL/GLESv2 and the usual Wayland client/server development packages.
 
-The only wlroots change is
-`patches/wlroots-0.20-nested-fullscreen.patch`: wlroots has no public API to
-put a nested output's xdg_toplevel into fullscreen, so the patch adds
-`wlr_wl_output_set_fullscreen()`.
+The wlroots changes live in `patches/`:
+
+* `wlroots-0.20-nested-fullscreen.patch` adds
+  `wlr_wl_output_set_fullscreen()`, since wlroots has no public API to put a
+  nested output's xdg_toplevel into fullscreen.
+* `wlroots-0.20-screencopy-xrgb.patch` makes shm screencopy prefer a 32-bit
+  pixel format.  Some GLES drivers return 24-bit `GL_RGB` readbacks with mixed
+  row orientation, which made `p5r-screenshot` captures unreliable.
 
 ## Usage
 
@@ -112,6 +116,28 @@ window is resized.
 There is deliberately no compositor quit shortcut: every key is forwarded to
 the game.  Exit the game normally (the compositor then shuts down) or kill the
 `p5r-scaler` process.
+
+## Screenshots
+
+`p5r-screenshot` captures one frame of the compositor's own **already
+downscaled** output, so it contains exactly what the nested window shows and
+nothing from the surrounding desktop.  Run it while the compositor is up, with
+`WAYLAND_DISPLAY` pointing at the compositor's socket:
+
+```sh
+WAYLAND_DISPLAY=wayland-1 ./build/app/p5r-screenshot /tmp/p5r.ppm
+```
+
+The output is a binary PPM (P6), which ImageMagick, GIMP, ffmpeg and PIL can
+read directly.  On the same setup used for development, the capture matches a
+host screenshot of the fullscreen window pixel for pixel, confirming that the
+capture is not the part doing the scaling.
+
+* `-f`, `--flip` forces a vertical flip if a driver returns a bottom-up image
+  without setting the protocol's `Y_INVERT` flag.
+* Set `P5R_SCALER_FULL_DAMAGE=1` on the compositor to force full-frame damage
+  each frame.  This is only useful for consistent captures of animated content;
+  normal play does not need it.
 
 ## Input
 

@@ -54,6 +54,12 @@ if ! grep -q wlr_wl_output_set_fullscreen \
 		"$root/patches/wlroots-0.20-nested-fullscreen.patch"
 fi
 
+if ! grep -q "24-bit readback" "$wlsrc/types/wlr_screencopy_v1.c"; then
+	echo "==> Applying 32-bit screencopy readback patch to wlroots"
+	patch -d "$wlsrc" -p1 < \
+		"$root/patches/wlroots-0.20-screencopy-xrgb.patch"
+fi
+
 echo "==> Building wlroots"
 # auto_features=disabled + backends=auto builds only the always-on Wayland
 # backend (headless/multi as well), skipping drm/libinput/x11.  Only the
