@@ -22,37 +22,10 @@ wayland_scanner = find_program('wayland-scanner')
 xkbcommon = dependency('xkbcommon')
 math = cc.find_library('m', required: false)
 
-# The compositor is itself a client of the host compositor.  Use the host's
-# keyboard-shortcuts-inhibit protocol to keep Alt+Tab inside the game.
-wayland_protocols_pkgdatadir = wayland_protocols.get_variable(pkgconfig: 'pkgdatadir')
-shortcuts_xml = wayland_protocols_pkgdatadir / \
-	'unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml'
-shortcuts_header = custom_target(
-	'keyboard-shortcuts-inhibit-header',
-	input: shortcuts_xml,
-	output: 'keyboard-shortcuts-inhibit-unstable-v1-protocol.h',
-	command: [
-		wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@',
-	],
-)
-shortcuts_code = custom_target(
-	'keyboard-shortcuts-inhibit-code',
-	input: shortcuts_xml,
-	output: 'keyboard-shortcuts-inhibit-unstable-v1-protocol.c',
-	command: [
-		wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@',
-	],
-)
-
 executable(
 	'p5r-scaler',
-	[
-		'src/main.c',
-		'src/shortcut_inhibit.c',
-		shortcuts_header,
-		shortcuts_code,
-	],
-	dependencies: [wlroots, wayland_server, wayland_client, xkbcommon, math],
+	'src/main.c',
+	dependencies: [wlroots, wayland_server, xkbcommon, math],
 	c_args: ['-I' + wayland_protocols_include],
 	include_directories: include_directories('.'),
 	install: true,

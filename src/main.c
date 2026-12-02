@@ -9,11 +9,11 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <linux/input-event-codes.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
-#include <wlr/backend/multi.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
@@ -34,8 +34,6 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
-
-#include "shortcut_inhibit.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
 enum p5r_cursor_mode {
@@ -85,8 +83,6 @@ struct p5r_server {
 	int render_width, render_height;
 	bool fullscreen;
 	bool launch_xwayland;
-	bool grab_alt_tab;
-	struct p5r_shortcut_inhibit *shortcut_inhibit;
 	const char *startup_cmd;
 	char **cmd_argv;
 	int cmd_argc;
@@ -107,7 +103,6 @@ struct p5r_output {
 	struct wlr_scene_output *scene_output;
 	struct wlr_output_layout_output *layout_output;
 	bool adjusting_scale;
-	void *shortcut_inhibitor;
 };
 
 struct p5r_toplevel {
@@ -135,6 +130,10 @@ struct p5r_keyboard {
 	struct wl_list link;
 	struct p5r_server *server;
 	struct wlr_keyboard *wlr_keyboard;
+
+	/* Set when a Tab press was swallowed because Alt was held, so the
+	 * matching release is swallowed too. */
+	bool swallow_tab_release;
 
 	struct wl_listener modifiers;
 	struct wl_listener key;
@@ -211,10 +210,28 @@ static void keyboard_handle_key(
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *seat = server->seat;
 
-	/* Pass every key through.  The compositor deliberately reserves no
-	 * shortcuts: Alt+Tab, Alt+Escape and game/mod hotkeys must reach the
-	 * client unchanged.  Quit by exiting the game (or killing this
-	 * process) instead. */
+	/* Pass keys through.  The compositor deliberately reserves no
+	 * shortcuts: Alt+Escape and game/mod hotkeys must reach the client
+	 * unchanged.  Quit by exiting the game (or killing this process)
+	 * instead.
+	 *
+	 * Alt+Tab is the exception.  The host compositor handles it as usual
+	 * and normally never forwards the chord, but if a host does send it,
+	 * drop Tab while Alt is held so the game never sees Alt+Tab. */
+	if (event->keycode == KEY_TAB) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			keyboard->swallow_tab_release =
+				(keyboard->wlr_keyboard->modifiers.depressed &
+					WLR_MODIFIER_ALT) != 0;
+			if (keyboard->swallow_tab_release) {
+				return;
+			}
+		} else if (keyboard->swallow_tab_release) {
+			keyboard->swallow_tab_release = false;
+			return;
+		}
+	}
+
 	wlr_seat_set_keyboard(seat, keyboard->wlr_keyboard);
 	wlr_seat_keyboard_notify_key(seat, event->time_msec,
 		event->keycode, event->state);
@@ -648,11 +665,6 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	struct p5r_output *output = wl_container_of(listener, output, destroy);
 	struct p5r_server *server = output->server;
 
-	if (server->shortcut_inhibit != NULL) {
-		p5r_shortcut_inhibit_release(output->shortcut_inhibitor);
-		output->shortcut_inhibitor = NULL;
-	}
-
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
 	wl_list_remove(&output->commit.link);
@@ -749,12 +761,6 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	 * stays at the render size thanks to output_update_scale(). */
 	if (server->fullscreen && wlr_output_is_wl(wlr_output)) {
 		wlr_wl_output_set_fullscreen(wlr_output, true);
-	}
-
-	/* Keep Alt+Tab inside the game while this window is focused. */
-	if (server->shortcut_inhibit != NULL) {
-		output->shortcut_inhibitor = p5r_shortcut_inhibit_output(
-			server->shortcut_inhibit, wlr_output);
 	}
 }
 
@@ -1231,24 +1237,11 @@ static void usage(const char *argv0) {
 		"  -w, --windowed          do not fullscreen the nested window\n"
 		"  -x, --xwayland          launch a rootful 4K Xwayland (default)\n"
 		"  -X, --no-xwayland       do not launch Xwayland\n"
-		"  -g, --grab-alt-tab      keep Alt+Tab inside the game (default)\n"
-		"  -G, --no-grab-alt-tab   let the host compositor handle Alt+Tab\n"
 		"  -s, --startup CMD       command to run once the display is ready\n"
 		"  -h, --help              show this help\n"
 		"\n"
 		"Any arguments after -- are run directly (without a shell) once the\n"
 		"X display is ready.  The compositor exits when that command exits.\n", argv0);
-}
-
-struct find_wl_backend_data {
-	struct wlr_backend *wl;
-};
-
-static void find_wl_backend(struct wlr_backend *backend, void *data) {
-	struct find_wl_backend_data *find = data;
-	if (find->wl == NULL && wlr_backend_is_wl(backend)) {
-		find->wl = backend;
-	}
 }
 
 int main(int argc, char *argv[]) {
@@ -1259,7 +1252,6 @@ int main(int argc, char *argv[]) {
 	int render_height = 2160;
 	bool fullscreen = true;
 	bool launch_xwayland = true;
-	bool grab_alt_tab = true;
 
 	static const struct option long_options[] = {
 		{"render-width", required_argument, NULL, 'W'},
@@ -1268,15 +1260,13 @@ int main(int argc, char *argv[]) {
 		{"windowed", no_argument, NULL, 'w'},
 		{"xwayland", no_argument, NULL, 'x'},
 		{"no-xwayland", no_argument, NULL, 'X'},
-		{"grab-alt-tab", no_argument, NULL, 'g'},
-		{"no-grab-alt-tab", no_argument, NULL, 'G'},
 		{"startup", required_argument, NULL, 's'},
 		{"help", no_argument, NULL, 'h'},
 		{NULL, 0, NULL, 0},
 	};
 
 	int c;
-	while ((c = getopt_long(argc, argv, "W:H:fwXxGgs:h", long_options, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "W:H:fwXxs:h", long_options, NULL)) != -1) {
 		switch (c) {
 		case 'W':
 			render_width = atoi(optarg);
@@ -1295,12 +1285,6 @@ int main(int argc, char *argv[]) {
 			break;
 		case 'X':
 			launch_xwayland = false;
-			break;
-		case 'g':
-			grab_alt_tab = true;
-			break;
-		case 'G':
-			grab_alt_tab = false;
 			break;
 		case 's':
 			startup_cmd = optarg;
@@ -1327,7 +1311,6 @@ int main(int argc, char *argv[]) {
 	server.render_height = render_height;
 	server.fullscreen = fullscreen;
 	server.launch_xwayland = launch_xwayland;
-	server.grab_alt_tab = grab_alt_tab;
 	server.startup_cmd = startup_cmd;
 	if (optind < argc) {
 		server.cmd_argv = &argv[optind];
@@ -1356,18 +1339,6 @@ int main(int argc, char *argv[]) {
 	if (server.backend == NULL) {
 		wlr_log(WLR_ERROR, "failed to create wlr_backend");
 		return 1;
-	}
-
-	/* Ask the host compositor to keep its own shortcuts (Alt+Tab in
-	 * particular) disabled while our window has focus.  The keys are then
-	 * delivered to the nested seat and forwarded to the game. */
-	if (server.grab_alt_tab) {
-		struct find_wl_backend_data find = {0};
-		wlr_multi_for_each_backend(server.backend, find_wl_backend, &find);
-		if (find.wl != NULL) {
-			server.shortcut_inhibit = p5r_shortcut_inhibit_create(
-				wlr_wl_backend_get_remote_display(find.wl));
-		}
 	}
 
 	/* Autocreates a renderer, either Pixman, GLES2 or Vulkan for us. The user
@@ -1549,11 +1520,6 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.request_set_selection.link);
 
 	wl_list_remove(&server.new_output.link);
-
-	/* Release the remaining host inhibitors while the remote display is
-	 * still connected; the backend tears that connection down next. */
-	p5r_shortcut_inhibit_destroy(server.shortcut_inhibit);
-	server.shortcut_inhibit = NULL;
 
 	wlr_scene_node_destroy(&server.scene->tree.node);
 	wlr_xcursor_manager_destroy(server.cursor_mgr);

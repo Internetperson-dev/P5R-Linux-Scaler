@@ -18,9 +18,12 @@ gamescope -e -W 3840 -H 2160 -w 3840 -h 2160 -f --force-grab-cursor
 Gamescope has its issues such as clunky use flag options, a black screen when loading the game through Gamescope using Steam's launch options (As of 2026-12-01), and Gamescope often having stability issues when updating.
 
 
-* Alt+Tab is kept inside the game by default, which also avoids the focus-loss
-  crash in the [P5R Enhanced](https://www.patreon.com/huutaiii/posts/p5r-enhanced-fsr-157194073)
-  upscaler mod.
+* Alt+Tab behaves normally on the host: it switches windows as usual, but the
+  game never receives the chord (it sees the same thing as if only Alt was
+  pressed). That keeps the chord away from the
+  [P5R Enhanced](https://www.patreon.com/huutaiii/posts/p5r-enhanced-fsr-157194073)
+  upscaler mod. The compositor does not ask the desktop to inhibit shortcuts,
+  so there is no "allow this app to inhibit shortcuts" prompt.
 - Controlers should be plugged in before starting the game (To do, see if this is a P5R-Linux-Scaler issue and if so fix it)
 - This is Wayland only
 
@@ -61,6 +64,12 @@ cd P5R-Linux-Scaler
 ./scripts/build.sh
 ```
 
-An example Persona 5 Royal launch option would be: 
+An example Persona 5 Royal launch option would be:
 
-`PROTON_LOG=1 PROTON_DISABLE_HIDRAW=1 W"/home/user/Projects/p5r-linux-scaler/run-p5r-scaler.sh" -- %command%`
+```text
+PROTON_LOG=1 PROTON_DISABLE_HIDRAW=1 "/home/user/Projects/p5r-linux-scaler/run-p5r-scaler.sh" -- %command%
+```
+
+The wrapper only adds `PROTON_NO_STEAMINPUT=1`; other `PROTON_*` variables
+(including `PROTON_DISABLE_HIDRAW`) are passed through unchanged. Set
+`P5R_USE_STEAM_INPUT=1` to let Steam Input handle the controller instead.
