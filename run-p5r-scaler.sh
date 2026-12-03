@@ -11,13 +11,7 @@ set -eu
 self=$(readlink -f -- "$0")
 here=$(dirname -- "$self")
 
-# By default, leave Steam Input and all PROTON_* variables exactly as the
-# user configured them.  Steam Input can be unreliable for a nested window
-# because Steam matches controller configs to the focused host window, but
-# some setups/games prefer it.  Set P5R_USE_NATIVE_INPUT=1 to bypass Steam
-# Input and let Proton talk to the controller directly.
-if [ "${P5R_USE_NATIVE_INPUT:-0}" = "1" ]; then
-	export PROTON_NO_STEAMINPUT=1
-fi
+# Do not touch input or Proton environment variables.  Steam Input settings
+# and all PROTON_* variables are left exactly as configured by the user.
 
 exec "$here/build/app/p5r-scaler" "$@"
