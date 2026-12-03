@@ -70,6 +70,6 @@ An example Persona 5 Royal launch option would be:
 PROTON_LOG=1 PROTON_DISABLE_HIDRAW=1 "/home/user/Projects/p5r-linux-scaler/run-p5r-scaler.sh" -- %command%
 ```
 
-The wrapper only adds `PROTON_NO_STEAMINPUT=1`; other `PROTON_*` variables
-(including `PROTON_DISABLE_HIDRAW`) are passed through unchanged. Set
-`P5R_USE_STEAM_INPUT=1` to let Steam Input handle the controller instead.
+The wrapper passes your environment through unchanged by default, including
+`PROTON_DISABLE_HIDRAW`. Steam Input stays enabled. If you want to bypass Steam
+Input and let Proton read the controller natively, set `P5R_USE_NATIVE_INPUT=1`.
