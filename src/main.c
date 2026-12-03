@@ -25,6 +25,8 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_pointer_constraints_v1.h>
+#include <wlr/types/wlr_relative_pointer_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -33,6 +35,7 @@
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
+#include <wlr/util/region.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "gamepad.h"
@@ -43,6 +46,8 @@ enum p5r_cursor_mode {
 	P5R_CURSOR_MOVE,
 	P5R_CURSOR_RESIZE,
 };
+
+struct p5r_pointer_constraint;
 
 struct p5r_server {
 	struct wl_display *wl_display;
@@ -70,6 +75,10 @@ struct p5r_server {
 	struct wl_listener request_cursor;
 	struct wl_listener pointer_focus_change;
 	struct wl_listener request_set_selection;
+	struct wlr_pointer_constraints_v1 *pointer_constraints;
+	struct wlr_relative_pointer_manager_v1 *relative_pointer_manager;
+	struct wl_listener new_constraint;
+	struct p5r_pointer_constraint *active_constraint;
 	struct wl_list keyboards;
 	enum p5r_cursor_mode cursor_mode;
 	struct p5r_toplevel *grabbed_toplevel;
@@ -94,6 +103,13 @@ struct p5r_server {
 	pid_t xwayland_pid;
 	pid_t startup_pid;
 	int exit_status;
+};
+
+struct p5r_pointer_constraint {
+	struct p5r_server *server;
+	struct wlr_pointer_constraint_v1 *constraint;
+	struct wl_listener set_region;
+	struct wl_listener destroy;
 };
 
 struct p5r_output {
@@ -144,6 +160,8 @@ struct p5r_keyboard {
 	struct wl_listener destroy;
 };
 
+static void update_pointer_constraint(struct p5r_server *server);
+
 static void focus_toplevel(struct p5r_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
 	if (toplevel == NULL) {
@@ -185,6 +203,8 @@ static void focus_toplevel(struct p5r_toplevel *toplevel) {
 		wlr_seat_keyboard_notify_enter(seat, surface,
 			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
 	}
+
+	update_pointer_constraint(server);
 }
 
 static void keyboard_handle_modifiers(
@@ -352,6 +372,7 @@ static void seat_pointer_focus_change(struct wl_listener *listener, void *data) 
 	if (event->new_surface == NULL) {
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
 	}
+	update_pointer_constraint(server);
 }
 
 static void seat_request_set_selection(struct wl_listener *listener, void *data) {
@@ -391,6 +412,109 @@ static struct p5r_toplevel *desktop_toplevel_at(
 		tree = tree->node.parent;
 	}
 	return tree->node.data;
+}
+
+static void warp_to_constraint_hint(struct p5r_server *server,
+		struct p5r_pointer_constraint *constraint) {
+	struct wlr_pointer_constraint_v1 *wlr_constraint = constraint->constraint;
+	if (wlr_constraint->type != WLR_POINTER_CONSTRAINT_V1_LOCKED ||
+			!wlr_constraint->current.cursor_hint.enabled) {
+		return;
+	}
+
+	wlr_seat_pointer_warp(server->seat,
+		wlr_constraint->current.cursor_hint.x,
+		wlr_constraint->current.cursor_hint.y);
+}
+
+static void deactivate_pointer_constraint(struct p5r_server *server) {
+	struct p5r_pointer_constraint *constraint = server->active_constraint;
+	if (constraint == NULL) {
+		return;
+	}
+
+	server->active_constraint = NULL;
+	wlr_pointer_constraint_v1_send_deactivated(constraint->constraint);
+	wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+}
+
+static void activate_pointer_constraint(struct p5r_server *server,
+		struct p5r_pointer_constraint *constraint) {
+	if (server->active_constraint == constraint) {
+		return;
+	}
+
+	deactivate_pointer_constraint(server);
+	server->active_constraint = constraint;
+	if (constraint->constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+		wlr_cursor_unset_image(server->cursor);
+		warp_to_constraint_hint(server, constraint);
+	}
+	wlr_pointer_constraint_v1_send_activated(constraint->constraint);
+}
+
+static void update_pointer_constraint(struct p5r_server *server) {
+	struct wlr_surface *surface = server->seat->keyboard_state.focused_surface;
+	if (surface == NULL) {
+		surface = server->seat->pointer_state.focused_surface;
+	}
+	struct wlr_pointer_constraint_v1 *wlr_constraint =
+		wlr_pointer_constraints_v1_constraint_for_surface(
+			server->pointer_constraints, surface, server->seat);
+	if (wlr_constraint == NULL) {
+		deactivate_pointer_constraint(server);
+		return;
+	}
+
+	activate_pointer_constraint(server, wlr_constraint->data);
+}
+
+static void handle_pointer_constraint_set_region(struct wl_listener *listener,
+		void *data) {
+	(void)data;
+	struct p5r_pointer_constraint *constraint =
+		wl_container_of(listener, constraint, set_region);
+	if (constraint->server->active_constraint == constraint) {
+		warp_to_constraint_hint(constraint->server, constraint);
+	}
+}
+
+static void handle_pointer_constraint_destroy(struct wl_listener *listener,
+		void *data) {
+	(void)data;
+	struct p5r_pointer_constraint *constraint =
+		wl_container_of(listener, constraint, destroy);
+	struct p5r_server *server = constraint->server;
+
+	wl_list_remove(&constraint->set_region.link);
+	wl_list_remove(&constraint->destroy.link);
+	if (server->active_constraint == constraint) {
+		server->active_constraint = NULL;
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+	}
+	free(constraint);
+}
+
+static void handle_new_pointer_constraint(struct wl_listener *listener,
+		void *data) {
+	struct p5r_server *server =
+		wl_container_of(listener, server, new_constraint);
+	struct wlr_pointer_constraint_v1 *wlr_constraint = data;
+	struct p5r_pointer_constraint *constraint =
+		calloc(1, sizeof(*constraint));
+	if (constraint == NULL) {
+		return;
+	}
+
+	constraint->server = server;
+	constraint->constraint = wlr_constraint;
+	wlr_constraint->data = constraint;
+	constraint->set_region.notify = handle_pointer_constraint_set_region;
+	wl_signal_add(&wlr_constraint->events.set_region, &constraint->set_region);
+	constraint->destroy.notify = handle_pointer_constraint_destroy;
+	wl_signal_add(&wlr_constraint->events.destroy, &constraint->destroy);
+
+	update_pointer_constraint(server);
 }
 
 static void reset_cursor_mode(struct p5r_server *server) {
@@ -458,7 +582,8 @@ static void process_cursor_resize(struct p5r_server *server) {
 	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, new_width, new_height);
 }
 
-static void process_cursor_motion(struct p5r_server *server, uint32_t time) {
+static void process_cursor_motion(struct p5r_server *server, uint32_t time,
+		struct wlr_input_device *device, double dx, double dy) {
 	/* If the mode is non-passthrough, delegate to those functions. */
 	if (server->cursor_mode == P5R_CURSOR_MOVE) {
 		process_cursor_move(server);
@@ -468,18 +593,45 @@ static void process_cursor_motion(struct p5r_server *server, uint32_t time) {
 		return;
 	}
 
+	struct wlr_seat *seat = server->seat;
+	struct p5r_pointer_constraint *active = server->active_constraint;
+	struct wlr_pointer_constraint_v1 *constraint =
+		active != NULL ? active->constraint : NULL;
+
+	if (constraint != NULL &&
+			constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+		/* Locked pointers must not move the visible cursor. The relative
+		 * pointer event was already sent by the caller. */
+		return;
+	}
+
+	if (constraint != NULL &&
+			constraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED &&
+			!pixman_region32_empty(&constraint->region)) {
+		double sx = seat->pointer_state.sx;
+		double sy = seat->pointer_state.sy;
+		double confined_x, confined_y;
+		if (!wlr_region_confine(&constraint->region, sx, sy,
+				sx + dx, sy + dy, &confined_x, &confined_y)) {
+			wlr_seat_pointer_notify_frame(seat);
+			return;
+		}
+		dx = confined_x - sx;
+		dy = confined_y - sy;
+	}
+
 	/* Otherwise, find the toplevel under the pointer and send the event along. */
 	double sx, sy;
-	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *surface = NULL;
 	struct p5r_toplevel *toplevel = desktop_toplevel_at(server,
-			server->cursor->x, server->cursor->y, &surface, &sx, &sy);
+			server->cursor->x + dx, server->cursor->y + dy, &surface, &sx, &sy);
 	if (!toplevel) {
 		/* If there's no toplevel under the cursor, set the cursor image to a
 		 * default. This is what makes the cursor image appear when you move it
 		 * around the screen, not over any toplevels. */
 		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
 	}
+	wlr_cursor_move(server->cursor, device, dx, dy);
 	if (surface) {
 		/*
 		 * Send pointer enter and motion events.
@@ -507,14 +659,21 @@ static void server_cursor_motion(struct wl_listener *listener, void *data) {
 	struct p5r_server *server =
 		wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
+	/* Relative motion is independent of pointer constraints. Xwayland uses it
+	 * for raw mouse input even while it confines the cursor to a clipping
+	 * window, which is how Wine implements captured mouse look in games. */
+	wlr_relative_pointer_manager_v1_send_relative_motion(
+		server->relative_pointer_manager, server->seat,
+		(uint64_t)event->time_msec * 1000,
+		event->delta_x, event->delta_y,
+		event->unaccel_dx, event->unaccel_dy);
 	/* The cursor doesn't move unless we tell it to. The cursor automatically
 	 * handles constraining the motion to the output layout, as well as any
 	 * special configuration applied for the specific input device which
 	 * generated the event. You can pass NULL for the device if you want to move
 	 * the cursor around without any input. */
-	wlr_cursor_move(server->cursor, &event->pointer->base,
-			event->delta_x, event->delta_y);
-	process_cursor_motion(server, event->time_msec);
+	process_cursor_motion(server, event->time_msec, &event->pointer->base,
+		event->delta_x, event->delta_y);
 }
 
 static void server_cursor_motion_absolute(
@@ -530,7 +689,8 @@ static void server_cursor_motion_absolute(
 	struct wlr_pointer_motion_absolute_event *event = data;
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x,
 		event->y);
-	process_cursor_motion(server, event->time_msec);
+	process_cursor_motion(server, event->time_msec, &event->pointer->base,
+		0, 0);
 }
 
 static void server_cursor_button(struct wl_listener *listener, void *data) {
@@ -1482,6 +1642,17 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.seat->events.request_set_selection,
 			&server.request_set_selection);
 
+	/* Pointer lock/confinement and relative motion are how Wine/Xwayland
+	 * implements captured mouse input in games. Without these protocols the
+	 * game only sees absolute cursor positions and mouse look stops working. */
+	server.relative_pointer_manager = wlr_relative_pointer_manager_v1_create(
+		server.wl_display);
+	server.pointer_constraints = wlr_pointer_constraints_v1_create(
+		server.wl_display);
+	server.new_constraint.notify = handle_new_pointer_constraint;
+	wl_signal_add(&server.pointer_constraints->events.new_constraint,
+			&server.new_constraint);
+
 	/* Add a Unix socket to the Wayland display. */
 	const char *socket = wl_display_add_socket_auto(server.wl_display);
 	if (!socket) {
@@ -1543,6 +1714,7 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.request_cursor.link);
 	wl_list_remove(&server.pointer_focus_change.link);
 	wl_list_remove(&server.request_set_selection.link);
+	wl_list_remove(&server.new_constraint.link);
 
 	wl_list_remove(&server.new_output.link);
 

@@ -21,6 +21,7 @@ wayland_client = dependency('wayland-client')
 wayland_scanner = find_program('wayland-scanner')
 xkbcommon = dependency('xkbcommon')
 math = cc.find_library('m', required: false)
+pixman = cc.find_library('pixman-1', required: true)
 
 executable(
 	'p5r-scaler',
@@ -28,7 +29,7 @@ executable(
 		'src/main.c',
 		'src/gamepad.c',
 	],
-	dependencies: [wlroots, wayland_server, xkbcommon, math],
+	dependencies: [wlroots, wayland_server, xkbcommon, math, pixman],
 	c_args: ['-I' + wayland_protocols_include],
 	include_directories: include_directories('.'),
 	install: true,
