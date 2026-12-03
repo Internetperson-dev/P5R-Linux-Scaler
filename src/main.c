@@ -90,6 +90,7 @@ struct p5r_server {
 	char **cmd_argv;
 	int cmd_argc;
 	struct wl_event_source *xwayland_source;
+	const char *wayland_display_name;
 	pid_t xwayland_pid;
 	pid_t startup_pid;
 	int exit_status;
@@ -1060,6 +1061,21 @@ static int handle_xwayland_ready(int fd, uint32_t mask, void *data) {
 	char display_str[32];
 	snprintf(display_str, sizeof(display_str), ":%d", display);
 	setenv("DISPLAY", display_str, true);
+
+	/* Gamescope advertises the nested X display to Steam this way. Steam uses
+	 * it to attach its overlay and Steam Input virtual controller to the game
+	 * instead of to the parent session's Xwayland. Without this, Proton never
+	 * sees a Steam controller even though the physical pad is present. */
+	setenv("STEAM_GAME_DISPLAY_0", display_str, true);
+	setenv("STEAM_MULTIPLE_XWAYLANDS", "1", false);
+	setenv("XDG_CURRENT_DESKTOP", "gamescope", true);
+	setenv("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0", false);
+	setenv("XWAYLAND_FORCE_ENABLE_EXTRA_MODES", "1", false);
+	if (server->wayland_display_name != NULL) {
+		setenv("GAMESCOPE_WAYLAND_DISPLAY",
+			server->wayland_display_name, true);
+	}
+
 	wlr_log(WLR_INFO, "Xwayland ready on DISPLAY=%s", display_str);
 
 	run_startup_command(server);
@@ -1488,6 +1504,7 @@ int main(int argc, char *argv[]) {
 		wl_display_get_event_loop(server.wl_display));
 
 	/* Set the WAYLAND_DISPLAY environment variable to our socket. */
+	server.wayland_display_name = socket;
 	setenv("WAYLAND_DISPLAY", socket, true);
 
 	/* Xwayland and the startup command must inherit both WAYLAND_DISPLAY and,

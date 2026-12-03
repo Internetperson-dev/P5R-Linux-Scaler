@@ -29,7 +29,11 @@ Gamescope has its issues such as clunky use flag options, a black screen when lo
   controller identity, so PlayStation 4/5, Xbox 360/One/Series, Nintendo
   Switch Pro/Joy-Con, and Switch 2 Pro controllers are seen by the game with
   the correct VID/PID rather than as a generic Xbox pad. Steam Input's own
-  virtual pads are skipped to avoid duplicates.
+  virtual pads are skipped to avoid duplicates. The compositor also exports
+  the same nested-display variables Gamescope uses (`STEAM_GAME_DISPLAY_0`,
+  `STEAM_MULTIPLE_XWAYLANDS`, `GAMESCOPE_WAYLAND_DISPLAY`, and
+  `XDG_CURRENT_DESKTOP=gamescope`) so Steam Input attaches to the game inside
+  the nested Xwayland instead of the host session.
 - This is Wayland only
 
 
