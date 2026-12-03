@@ -29,6 +29,7 @@ executable(
 	[
 		'src/main.c',
 		'src/gamepad.c',
+		'src/steam_input.c',
 		'src/xwm.c',
 	],
 	dependencies: [wlroots, wayland_server, xkbcommon, math, pixman, x11],

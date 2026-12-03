@@ -39,6 +39,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "gamepad.h"
+#include "steam_input.h"
 #include "xwm.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
@@ -97,6 +98,7 @@ struct p5r_server {
 	bool launch_xwayland;
 	struct p5r_gamepad_forwarder *gamepad_forwarder;
 	struct p5r_xwm *xwm;
+	struct p5r_steam_input *steam_input;
 	const char *startup_cmd;
 	char **cmd_argv;
 	int cmd_argc;
@@ -1249,6 +1251,8 @@ static int handle_xwayland_ready(int fd, uint32_t mask, void *data) {
 		wl_display_get_event_loop(server->wl_display), display_str);
 	if (server->xwm == NULL) {
 		wlr_log(WLR_ERROR, "continuing without an X11 window manager");
+	} else {
+		p5r_xwm_set_steam_input(server->xwm, server->steam_input);
 	}
 
 	run_startup_command(server);
@@ -1687,6 +1691,12 @@ int main(int argc, char *argv[]) {
 	server.gamepad_forwarder = p5r_gamepad_forwarder_create(
 		wl_display_get_event_loop(server.wl_display));
 
+	/* Remember the host session's display environment before replacing it
+	 * with our nested display.  Steam Input pinning has to talk to the Steam
+	 * client on the host, not to a new client inside this compositor. */
+	server.steam_input = p5r_steam_input_create(
+		wl_display_get_event_loop(server.wl_display));
+
 	/* Set the WAYLAND_DISPLAY environment variable to our socket. */
 	server.wayland_display_name = socket;
 	setenv("WAYLAND_DISPLAY", socket, true);
@@ -1712,6 +1722,8 @@ int main(int argc, char *argv[]) {
 	 * itself; the child cleanup below is just a safety net. */
 	p5r_xwm_destroy(server.xwm);
 	server.xwm = NULL;
+	p5r_steam_input_destroy(server.steam_input);
+	server.steam_input = NULL;
 	wl_display_destroy_clients(server.wl_display);
 	shutdown_startup(&server);
 	shutdown_xwayland(&server);

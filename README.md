@@ -25,20 +25,26 @@ Gamescope has its issues such as clunky use flag options, a black screen when lo
   upscaler mod. The compositor does not ask the desktop to inhibit shortcuts,
   so there is no "allow this app to inhibit shortcuts" prompt.
 - Controllers should be plugged in before starting the game. Steam Input is
-  left in charge when it is enabled for Persona 5 Royal, and the compositor
-  advertises the nested display and a real X11 window-manager focus identity
-  (`_NET_ACTIVE_WINDOW`, `STEAM_GAME`, `STEAM_INPUT_FOCUS`, and Gamescope's
-  `GAMESCOPE_FOCUSED_*` properties) so Steam attaches the game's controller
-  configuration to the window inside the scaler instead of the host desktop.
-  If Steam Input is not driving the controller, the compositor mirrors the
-  physical gamepad into the nested session and keeps its real identity, so
-  PlayStation 4/5, Xbox 360/One/Series, Nintendo Switch Pro/Joy-Con, and
-  Switch 2 Pro controllers are seen by the game with the correct VID/PID
-  rather than as a generic Xbox pad. Steam's own virtual pads and the
-  compositor's mirrors are skipped to avoid duplicates. The compositor also
-  exports the same nested-display variables Gamescope uses
-  (`STEAM_GAME_DISPLAY_0`, `STEAM_MULTIPLE_XWAYLANDS`,
-  `GAMESCOPE_WAYLAND_DISPLAY`, and `XDG_CURRENT_DESKTOP=gamescope`).
+  left in charge when it is enabled for Persona 5 Royal. The host Steam client
+  cannot see which window is focused inside a nested Wayland compositor, so
+  the scaler also uses Steam's own focus pin
+  (`steam://forceinputappid/<appid>`) for the launched game while its window
+  is present, and restores the Desktop layout when the compositor exits. This
+  changes no controller configuration or environment variables and leaves
+  Steam Input enabled; it only tells Steam which app owns the controller.
+  The compositor still advertises the nested display and a real X11
+  window-manager focus identity (`_NET_ACTIVE_WINDOW`, `STEAM_GAME`,
+  `STEAM_INPUT_FOCUS`, and Gamescope's `GAMESCOPE_FOCUSED_*` properties) for
+  Wine, the overlay, and games that do not rely on the pin. If Steam Input is
+  not driving the controller, the compositor mirrors the physical gamepad
+  into the nested session and keeps its real identity, so PlayStation 4/5,
+  Xbox 360/One/Series, Nintendo Switch Pro/Joy-Con, and Switch 2 Pro
+  controllers are seen by the game with the correct VID/PID rather than as a
+  generic Xbox pad. Steam's own virtual pads and the compositor's mirrors are
+  skipped to avoid duplicates. The compositor also exports the same
+  nested-display variables Gamescope uses (`STEAM_GAME_DISPLAY_0`,
+  `STEAM_MULTIPLE_XWAYLANDS`, `GAMESCOPE_WAYLAND_DISPLAY`, and
+  `XDG_CURRENT_DESKTOP=gamescope`).
 - This is Wayland only
 
 
@@ -86,4 +92,6 @@ PROTON_LOG=1 PROTON_DISABLE_HIDRAW=1 "/home/user/Projects/p5r-linux-scaler/run-p
 
 The wrapper does not touch input or Proton environment variables. Steam Input
 settings and all `PROTON_*` variables pass through exactly as configured,
-including `PROTON_DISABLE_HIDRAW`.
+including `PROTON_DISABLE_HIDRAW`. The Steam Input layout pin described above
+is performed by the compositor through Steam's own URL, only when Steam
+launched the game.

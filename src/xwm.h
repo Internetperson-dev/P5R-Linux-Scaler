@@ -3,6 +3,7 @@
 
 struct wl_event_loop;
 struct p5r_xwm;
+struct p5r_steam_input;
 
 /*
  * Minimal X11 window-manager side channel for the nested Xwayland server.
@@ -15,5 +16,12 @@ struct p5r_xwm;
 struct p5r_xwm *p5r_xwm_create(struct wl_event_loop *loop,
 	const char *display_name);
 void p5r_xwm_destroy(struct p5r_xwm *xwm);
+
+/*
+ * Let the focus side channel tell Steam Input which app is focused.  The
+ * steam_input object may be NULL when the process was not started by Steam.
+ */
+void p5r_xwm_set_steam_input(struct p5r_xwm *xwm,
+	struct p5r_steam_input *input);
 
 #endif

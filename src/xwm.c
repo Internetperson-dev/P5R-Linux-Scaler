@@ -2,6 +2,8 @@
 
 #include "xwm.h"
 
+#include "steam_input.h"
+
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -41,6 +43,7 @@ struct p5r_xwm {
 	uint32_t fallback_app_id;
 	uint32_t last_focused_app;
 	uint64_t next_serial;
+	struct p5r_steam_input *steam_input;
 	struct wl_list windows;
 
 	Atom wm_state;
@@ -456,6 +459,10 @@ static void xwm_update_focus(struct p5r_xwm *xwm) {
 		}
 		xwm->last_focused_app = app_id;
 	}
+	/* Steam runs on the host display and cannot see this nested window's
+	 * focus, so pin its input layout to the focused app while the window is
+	 * there.  The pin is released when the compositor exits. */
+	p5r_steam_input_set_app(xwm->steam_input, app_id);
 	xwm_apply_focus(xwm, focus != NULL ? focus->id : None);
 	xwm_update_root_properties(xwm, focus, app);
 	XFlush(xwm->dpy);
@@ -703,6 +710,13 @@ static void xwm_setup_root(struct p5r_xwm *xwm) {
 	XChangeProperty(xwm->dpy, xwm->root, xwm->gamescope_pid,
 		XA_CARDINAL, 32, PropModeReplace,
 		(unsigned char *)&pid, 1);
+}
+
+void p5r_xwm_set_steam_input(struct p5r_xwm *xwm,
+		struct p5r_steam_input *input) {
+	if (xwm != NULL) {
+		xwm->steam_input = input;
+	}
 }
 
 struct p5r_xwm *p5r_xwm_create(struct wl_event_loop *loop,
