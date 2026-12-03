@@ -55,7 +55,7 @@ static const struct controller_model controller_models[] = {
 
 struct gamepad_device {
 	struct wl_event_source *source;
-	char path[64];
+	char path[280];
 	int src_fd;
 	int uinput_fd;
 	struct wl_list link;
@@ -66,6 +66,7 @@ struct p5r_gamepad_forwarder {
 	struct wl_list devices;
 	int inotify_fd;
 	struct wl_event_source *inotify_source;
+	bool steam_pad_active;
 };
 
 static bool bit_is_set(const unsigned char *bits, unsigned int bit) {
@@ -94,24 +95,6 @@ static bool is_our_device(const char *name) {
 	return strstr(name, "p5r-scaler") != NULL;
 }
 
-static bool env_truthy(const char *name) {
-	const char *value = getenv(name);
-	if (value == NULL || value[0] == '\0') {
-		return false;
-	}
-	return strcmp(value, "0") != 0;
-}
-
-static bool steam_input_owns_gamepads(void) {
-	/* Steam sets these for a game whose Steam Input configuration is active.
-	 * In that mode Steam creates the virtual pad and Proton must see that pad,
-	 * not a second clone of the physical device. Forwarding here would make
-	 * Steam discover two controllers, which is what made mappings flip between
-	 * XInput and native input during startup. */
-	return env_truthy("SteamVirtualGamepadInfo") ||
-		env_truthy("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD");
-}
-
 static bool is_steam_virtual_pad(const char *name, const char *phys,
 		const struct input_id *id) {
 	/* Steam Input creates virtual Xbox pads named "Microsoft X-Box 360 pad N".
@@ -124,6 +107,57 @@ static bool is_steam_virtual_pad(const char *name, const char *phys,
 		return true;
 	}
 	return id->vendor == 0x28de && id->product == 0x11ff;
+}
+
+static bool read_device_identity(int fd, char *name, size_t name_size,
+		char *phys, size_t phys_size, struct input_id *id) {
+	memset(name, 0, name_size);
+	memset(phys, 0, phys_size);
+	memset(id, 0, sizeof(*id));
+	if (ioctl(fd, EVIOCGNAME(name_size), name) < 0 ||
+			ioctl(fd, EVIOCGID, id) < 0) {
+		return false;
+	}
+	/* Some controllers, including the DualShock 4, do not expose a
+	 * physical path.  It is only useful for identifying Steam's virtual
+	 * pads, so treat it as optional rather than dropping the gamepad. */
+	if (ioctl(fd, EVIOCGPHYS(phys_size), phys) < 0) {
+		memset(phys, 0, phys_size);
+	}
+	return true;
+}
+
+static bool steam_virtual_pad_present(void) {
+	DIR *dir = opendir("/dev/input");
+	if (dir == NULL) {
+		return false;
+	}
+
+	bool present = false;
+	struct dirent *entry;
+	while (!present && (entry = readdir(dir)) != NULL) {
+		if (strncmp(entry->d_name, "event", 5) != 0) {
+			continue;
+		}
+		char path[280];
+		snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
+		int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		if (fd < 0) {
+			continue;
+		}
+		if (is_gamepad(fd)) {
+			char name[128];
+			char phys[128];
+			struct input_id id;
+			if (read_device_identity(fd, name, sizeof(name), phys,
+					sizeof(phys), &id)) {
+				present = is_steam_virtual_pad(name, phys, &id);
+			}
+		}
+		close(fd);
+	}
+	closedir(dir);
+	return present;
 }
 
 static const char *controller_model_name(uint16_t vendor, uint16_t product) {
@@ -279,9 +313,11 @@ static void add_device(struct p5r_gamepad_forwarder *forwarder,
 	char name[128] = {0};
 	char phys[128] = {0};
 	struct input_id id = {0};
-	ioctl(fd, EVIOCGNAME(sizeof(name)), name);
-	ioctl(fd, EVIOCGPHYS(sizeof(phys)), phys);
-	ioctl(fd, EVIOCGID, &id);
+	if (!read_device_identity(fd, name, sizeof(name), phys, sizeof(phys),
+			&id)) {
+		close(fd);
+		return;
+	}
 
 	if (is_our_device(name) || is_steam_virtual_pad(name, phys, &id)) {
 		close(fd);
@@ -319,6 +355,28 @@ static void add_device(struct p5r_gamepad_forwarder *forwarder,
 }
 
 static void scan_devices(struct p5r_gamepad_forwarder *forwarder) {
+	bool steam_pad = steam_virtual_pad_present();
+	if (steam_pad != forwarder->steam_pad_active) {
+		if (steam_pad) {
+			wlr_log(WLR_INFO,
+				"Steam virtual pad detected; not mirroring physical gamepads");
+		} else {
+			wlr_log(WLR_INFO,
+				"no Steam virtual pad; mirroring physical gamepads");
+		}
+		forwarder->steam_pad_active = steam_pad;
+	}
+
+	if (steam_pad) {
+		/* Steam Input created its own pad. Drop our mirrors so the game
+		 * sees exactly one controller. */
+		struct gamepad_device *device, *tmp;
+		wl_list_for_each_safe(device, tmp, &forwarder->devices, link) {
+			device_destroy(device);
+		}
+		return;
+	}
+
 	DIR *dir = opendir("/dev/input");
 	if (dir == NULL) {
 		return;
@@ -329,7 +387,7 @@ static void scan_devices(struct p5r_gamepad_forwarder *forwarder) {
 		if (strncmp(entry->d_name, "event", 5) != 0) {
 			continue;
 		}
-		char path[64];
+		char path[280];
 		snprintf(path, sizeof(path), "/dev/input/%s", entry->d_name);
 		if (device_already_tracked(forwarder, path)) {
 			continue;
@@ -375,12 +433,6 @@ struct p5r_gamepad_forwarder *p5r_gamepad_forwarder_create(
 	forwarder->loop = loop;
 	forwarder->inotify_fd = -1;
 	wl_list_init(&forwarder->devices);
-
-	if (steam_input_owns_gamepads()) {
-		wlr_log(WLR_INFO,
-			"Steam Input owns the controller; not mirroring physical gamepads");
-		return forwarder;
-	}
 
 	/* Watch the input directory instead of polling it.  A periodic scan
 	 * opens every event node, which can add a small but regular hitch to
