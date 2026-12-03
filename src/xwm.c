@@ -38,6 +38,8 @@ struct p5r_xwm {
 	int screen;
 	int root_width;
 	int root_height;
+	uint32_t fallback_app_id;
+	uint32_t last_focused_app;
 	uint64_t next_serial;
 	struct wl_list windows;
 
@@ -165,9 +167,15 @@ static void xwm_update_window(struct p5r_xwm *xwm,
 
 	window->app_id = 0;
 	window->input_focus = 0;
-	xwm_read_cardinal(xwm, window->id, xwm->steam_game, &window->app_id);
+	uint32_t tagged_app_id = 0;
+	xwm_read_cardinal(xwm, window->id, xwm->steam_game, &tagged_app_id);
 	xwm_read_cardinal(xwm, window->id, xwm->steam_input_focus,
 		&window->input_focus);
+	/* Steam normally tags the game window with STEAM_GAME.  Inside a nested
+	 * Xwayland it may not reach it, so fall back to the app id Steam put in
+	 * our environment.  Gamescope uses this identity for controller focus. */
+	window->app_id = tagged_app_id != 0 ?
+		tagged_app_id : xwm->fallback_app_id;
 
 	bool skip_type = false;
 	xwm_window_has_type(xwm, window->id, &skip_type);
@@ -177,7 +185,7 @@ static void xwm_update_window(struct p5r_xwm *xwm,
 	window->focusable = window->mapped && !skip_type &&
 		attributes.class == InputOutput &&
 		window->width > 1 && window->height > 1 &&
-		(!window->override_redirect || window->app_id != 0 ||
+		(!window->override_redirect || tagged_app_id != 0 ||
 			window->input_focus != 0);
 }
 
@@ -440,6 +448,14 @@ static struct p5r_xwm_window *xwm_pick_app_window(struct p5r_xwm *xwm) {
 static void xwm_update_focus(struct p5r_xwm *xwm) {
 	struct p5r_xwm_window *focus = xwm_pick_focus(xwm);
 	struct p5r_xwm_window *app = xwm_pick_app_window(xwm);
+	struct p5r_xwm_window *identity = app != NULL ? app : focus;
+	uint32_t app_id = identity != NULL ? identity->app_id : 0;
+	if (app_id != xwm->last_focused_app) {
+		if (app_id != 0) {
+			wlr_log(WLR_INFO, "XWM focused app %u", app_id);
+		}
+		xwm->last_focused_app = app_id;
+	}
 	xwm_apply_focus(xwm, focus != NULL ? focus->id : None);
 	xwm_update_root_properties(xwm, focus, app);
 	XFlush(xwm->dpy);
@@ -712,6 +728,14 @@ struct p5r_xwm *p5r_xwm_create(struct wl_event_loop *loop,
 	xwm->root_width = DisplayWidth(dpy, xwm->screen);
 	xwm->root_height = DisplayHeight(dpy, xwm->screen);
 	wl_list_init(&xwm->windows);
+
+	const char *steam_game = getenv("SteamGameId");
+	if (steam_game == NULL || steam_game[0] == '\0') {
+		steam_game = getenv("SteamAppId");
+	}
+	if (steam_game != NULL && steam_game[0] != '\0') {
+		xwm->fallback_app_id = (uint32_t)strtoul(steam_game, NULL, 10);
+	}
 
 	if (!xwm_setup_atoms(xwm)) {
 		wlr_log(WLR_ERROR, "XWM could not create its X atoms");
