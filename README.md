@@ -24,7 +24,12 @@ Gamescope has its issues such as clunky use flag options, a black screen when lo
   [P5R Enhanced](https://www.patreon.com/huutaiii/posts/p5r-enhanced-fsr-157194073)
   upscaler mod. The compositor does not ask the desktop to inhibit shortcuts,
   so there is no "allow this app to inhibit shortcuts" prompt.
-- Controlers should be plugged in before starting the game (To do, see if this is a P5R-Linux-Scaler issue and if so fix it)
+- Controllers should be plugged in before starting the game. The compositor
+  mirrors physical gamepads into the nested session and keeps the real
+  controller identity, so PlayStation 4/5, Xbox 360/One/Series, Nintendo
+  Switch Pro/Joy-Con, and Switch 2 Pro controllers are seen by the game with
+  the correct VID/PID rather than as a generic Xbox pad. Steam Input's own
+  virtual pads are skipped to avoid duplicates.
 - This is Wayland only
 
 

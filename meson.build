@@ -24,7 +24,10 @@ math = cc.find_library('m', required: false)
 
 executable(
 	'p5r-scaler',
-	'src/main.c',
+	[
+		'src/main.c',
+		'src/gamepad.c',
+	],
 	dependencies: [wlroots, wayland_server, xkbcommon, math],
 	c_args: ['-I' + wayland_protocols_include],
 	include_directories: include_directories('.'),

@@ -35,6 +35,8 @@
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "gamepad.h"
+
 /* For brevity's sake, struct members are annotated where they are used. */
 enum p5r_cursor_mode {
 	P5R_CURSOR_PASSTHROUGH,
@@ -83,6 +85,7 @@ struct p5r_server {
 	int render_width, render_height;
 	bool fullscreen;
 	bool launch_xwayland;
+	struct p5r_gamepad_forwarder *gamepad_forwarder;
 	const char *startup_cmd;
 	char **cmd_argv;
 	int cmd_argc;
@@ -1479,6 +1482,11 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
+	/* Mirror physical gamepads into virtual devices before the game starts,
+	 * so Proton can read them through the nested session. */
+	server.gamepad_forwarder = p5r_gamepad_forwarder_create(
+		wl_display_get_event_loop(server.wl_display));
+
 	/* Set the WAYLAND_DISPLAY environment variable to our socket. */
 	setenv("WAYLAND_DISPLAY", socket, true);
 
@@ -1520,6 +1528,9 @@ int main(int argc, char *argv[]) {
 	wl_list_remove(&server.request_set_selection.link);
 
 	wl_list_remove(&server.new_output.link);
+
+	p5r_gamepad_forwarder_destroy(server.gamepad_forwarder);
+	server.gamepad_forwarder = NULL;
 
 	wlr_scene_node_destroy(&server.scene->tree.node);
 	wlr_xcursor_manager_destroy(server.cursor_mgr);
