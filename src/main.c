@@ -39,6 +39,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "gamepad.h"
+#include "xwm.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
 enum p5r_cursor_mode {
@@ -95,6 +96,7 @@ struct p5r_server {
 	bool fullscreen;
 	bool launch_xwayland;
 	struct p5r_gamepad_forwarder *gamepad_forwarder;
+	struct p5r_xwm *xwm;
 	const char *startup_cmd;
 	char **cmd_argv;
 	int cmd_argc;
@@ -1238,6 +1240,17 @@ static int handle_xwayland_ready(int fd, uint32_t mask, void *data) {
 
 	wlr_log(WLR_INFO, "Xwayland ready on DISPLAY=%s", display_str);
 
+	/* Gamescope does not forward gamepads itself. It gives Steam Input and
+	 * Wine a real X11 window-manager focus identity: _NET_ACTIVE_WINDOW,
+	 * STEAM_GAME, STEAM_INPUT_FOCUS, and the GAMESCOPE_FOCUSED_* properties.
+	 * Do the same before the game starts, otherwise rootful Xwayland has no
+	 * WM and controller focus stays with the host. */
+	server->xwm = p5r_xwm_create(
+		wl_display_get_event_loop(server->wl_display), display_str);
+	if (server->xwm == NULL) {
+		wlr_log(WLR_ERROR, "continuing without an X11 window manager");
+	}
+
 	run_startup_command(server);
 	goto done;
 
@@ -1697,6 +1710,8 @@ int main(int argc, char *argv[]) {
 	/* Once wl_display_run returns, we destroy all clients then shut down the
 	 * server. Closing the Wayland connection usually makes Xwayland exit by
 	 * itself; the child cleanup below is just a safety net. */
+	p5r_xwm_destroy(server.xwm);
+	server.xwm = NULL;
 	wl_display_destroy_clients(server.wl_display);
 	shutdown_startup(&server);
 	shutdown_xwayland(&server);

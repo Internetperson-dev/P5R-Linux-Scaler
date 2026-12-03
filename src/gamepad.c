@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
 
@@ -63,7 +64,8 @@ struct gamepad_device {
 struct p5r_gamepad_forwarder {
 	struct wl_event_loop *loop;
 	struct wl_list devices;
-	struct wl_event_source *scan_timer;
+	int inotify_fd;
+	struct wl_event_source *inotify_source;
 };
 
 static bool bit_is_set(const unsigned char *bits, unsigned int bit) {
@@ -90,6 +92,24 @@ static bool is_gamepad(int fd) {
 
 static bool is_our_device(const char *name) {
 	return strstr(name, "p5r-scaler") != NULL;
+}
+
+static bool env_truthy(const char *name) {
+	const char *value = getenv(name);
+	if (value == NULL || value[0] == '\0') {
+		return false;
+	}
+	return strcmp(value, "0") != 0;
+}
+
+static bool steam_input_owns_gamepads(void) {
+	/* Steam sets these for a game whose Steam Input configuration is active.
+	 * In that mode Steam creates the virtual pad and Proton must see that pad,
+	 * not a second clone of the physical device. Forwarding here would make
+	 * Steam discover two controllers, which is what made mappings flip between
+	 * XInput and native input during startup. */
+	return env_truthy("SteamVirtualGamepadInfo") ||
+		env_truthy("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD");
 }
 
 static bool is_steam_virtual_pad(const char *name, const char *phys,
@@ -319,10 +339,29 @@ static void scan_devices(struct p5r_gamepad_forwarder *forwarder) {
 	closedir(dir);
 }
 
-static int scan_timer(void *data) {
+static int input_dir_changed(int fd, uint32_t mask, void *data) {
+	(void)mask;
 	struct p5r_gamepad_forwarder *forwarder = data;
+	char buffer[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+
+	/* Drain everything queued.  A single rescan covers any number of
+	 * device nodes appearing or disappearing at once. */
+	for (;;) {
+		ssize_t len = read(fd, buffer, sizeof(buffer));
+		if (len < 0) {
+			if (errno == EAGAIN || errno == EINTR) {
+				break;
+			}
+			wlr_log_errno(WLR_ERROR,
+				"cannot read /dev/input change events");
+			return 0;
+		}
+		if (len == 0) {
+			break;
+		}
+	}
+
 	scan_devices(forwarder);
-	wl_event_source_timer_update(forwarder->scan_timer, 1000);
 	return 0;
 }
 
@@ -334,16 +373,43 @@ struct p5r_gamepad_forwarder *p5r_gamepad_forwarder_create(
 		return NULL;
 	}
 	forwarder->loop = loop;
+	forwarder->inotify_fd = -1;
 	wl_list_init(&forwarder->devices);
 
-	scan_devices(forwarder);
-	forwarder->scan_timer = wl_event_loop_add_timer(loop, scan_timer,
-		forwarder);
-	if (forwarder->scan_timer == NULL) {
-		p5r_gamepad_forwarder_destroy(forwarder);
-		return NULL;
+	if (steam_input_owns_gamepads()) {
+		wlr_log(WLR_INFO,
+			"Steam Input owns the controller; not mirroring physical gamepads");
+		return forwarder;
 	}
-	wl_event_source_timer_update(forwarder->scan_timer, 1000);
+
+	/* Watch the input directory instead of polling it.  A periodic scan
+	 * opens every event node, which can add a small but regular hitch to
+	 * frame pacing while a game is running. */
+	forwarder->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (forwarder->inotify_fd < 0) {
+		wlr_log_errno(WLR_INFO,
+			"cannot watch /dev/input; gamepad hotplug disabled");
+	} else if (inotify_add_watch(forwarder->inotify_fd, "/dev/input",
+			IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
+			IN_ATTRIB) < 0) {
+		wlr_log_errno(WLR_INFO,
+			"cannot watch /dev/input; gamepad hotplug disabled");
+		close(forwarder->inotify_fd);
+		forwarder->inotify_fd = -1;
+	}
+
+	scan_devices(forwarder);
+
+	if (forwarder->inotify_fd >= 0) {
+		forwarder->inotify_source = wl_event_loop_add_fd(loop,
+			forwarder->inotify_fd, WL_EVENT_READABLE,
+			input_dir_changed, forwarder);
+		if (forwarder->inotify_source == NULL) {
+			close(forwarder->inotify_fd);
+			forwarder->inotify_fd = -1;
+		}
+	}
+
 	return forwarder;
 }
 
@@ -351,8 +417,11 @@ void p5r_gamepad_forwarder_destroy(struct p5r_gamepad_forwarder *forwarder) {
 	if (forwarder == NULL) {
 		return;
 	}
-	if (forwarder->scan_timer != NULL) {
-		wl_event_source_remove(forwarder->scan_timer);
+	if (forwarder->inotify_source != NULL) {
+		wl_event_source_remove(forwarder->inotify_source);
+	}
+	if (forwarder->inotify_fd >= 0) {
+		close(forwarder->inotify_fd);
 	}
 	struct gamepad_device *device, *tmp;
 	wl_list_for_each_safe(device, tmp, &forwarder->devices, link) {

@@ -24,16 +24,21 @@ Gamescope has its issues such as clunky use flag options, a black screen when lo
   [P5R Enhanced](https://www.patreon.com/huutaiii/posts/p5r-enhanced-fsr-157194073)
   upscaler mod. The compositor does not ask the desktop to inhibit shortcuts,
   so there is no "allow this app to inhibit shortcuts" prompt.
-- Controllers should be plugged in before starting the game. The compositor
-  mirrors physical gamepads into the nested session and keeps the real
-  controller identity, so PlayStation 4/5, Xbox 360/One/Series, Nintendo
-  Switch Pro/Joy-Con, and Switch 2 Pro controllers are seen by the game with
-  the correct VID/PID rather than as a generic Xbox pad. Steam Input's own
-  virtual pads are skipped to avoid duplicates. The compositor also exports
-  the same nested-display variables Gamescope uses (`STEAM_GAME_DISPLAY_0`,
-  `STEAM_MULTIPLE_XWAYLANDS`, `GAMESCOPE_WAYLAND_DISPLAY`, and
-  `XDG_CURRENT_DESKTOP=gamescope`) so Steam Input attaches to the game inside
-  the nested Xwayland instead of the host session.
+- Controllers should be plugged in before starting the game. Steam Input is
+  left in charge when it is enabled for Persona 5 Royal, and the compositor
+  advertises the nested display and a real X11 window-manager focus identity
+  (`_NET_ACTIVE_WINDOW`, `STEAM_GAME`, `STEAM_INPUT_FOCUS`, and Gamescope's
+  `GAMESCOPE_FOCUSED_*` properties) so Steam attaches the game's controller
+  configuration to the window inside the scaler instead of the host desktop.
+  If Steam Input is not driving the controller, the compositor mirrors the
+  physical gamepad into the nested session and keeps its real identity, so
+  PlayStation 4/5, Xbox 360/One/Series, Nintendo Switch Pro/Joy-Con, and
+  Switch 2 Pro controllers are seen by the game with the correct VID/PID
+  rather than as a generic Xbox pad. Steam's own virtual pads and the
+  compositor's mirrors are skipped to avoid duplicates. The compositor also
+  exports the same nested-display variables Gamescope uses
+  (`STEAM_GAME_DISPLAY_0`, `STEAM_MULTIPLE_XWAYLANDS`,
+  `GAMESCOPE_WAYLAND_DISPLAY`, and `XDG_CURRENT_DESKTOP=gamescope`).
 - This is Wayland only
 
 

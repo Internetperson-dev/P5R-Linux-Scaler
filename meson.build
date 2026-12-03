@@ -22,27 +22,26 @@ wayland_scanner = find_program('wayland-scanner')
 xkbcommon = dependency('xkbcommon')
 math = cc.find_library('m', required: false)
 pixman = cc.find_library('pixman-1', required: true)
+x11 = dependency('x11')
 
 executable(
 	'p5r-scaler',
 	[
 		'src/main.c',
 		'src/gamepad.c',
+		'src/xwm.c',
 	],
-	dependencies: [wlroots, wayland_server, xkbcommon, math, pixman],
+	dependencies: [wlroots, wayland_server, xkbcommon, math, pixman, x11],
 	c_args: ['-I' + wayland_protocols_include],
 	include_directories: include_directories('.'),
 	install: true,
 )
 
-x11 = dependency('x11', required: false)
-if x11.found()
-	executable(
-		'p5r-test-pattern',
-		'tools/test-pattern.c',
-		dependencies: [x11],
-	)
-endif
+executable(
+	'p5r-test-pattern',
+	'tools/test-pattern.c',
+	dependencies: [x11],
+)
 
 # Small client that captures the compositor's own (already downscaled) output.
 # Running it inside the nested display avoids screenshotting the host desktop.
